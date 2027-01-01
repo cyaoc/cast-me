@@ -1,7 +1,0 @@
-# Codex settings that only scripts/cast_me.py uses. The script copies this file to
-# $CODEX_HOME once; after that, /model in the interface changes the copy.
-model = "gpt-6.1-sol"
-model_reasoning_effort = "high"
-
-[memories]
-use_memories = false

@@ -13,11 +13,10 @@ Each session directory is self-contained: the input photos are copied in as inpu
 results land beside them, and DIR/.cast-me-session holds the Codex session ids.
 SKILL.md is read when a session starts; references/ is read live.
 
-Typing, interrupting, rewinding and /model are Codex's own. The script reaches into the open
+Typing, interrupting, rewinding and the model are Codex's own. The script reaches into the open
 interface only through Codex hooks, which Codex asks to approve once: they record the session id,
 copy new PNGs from $CODEX_HOME/generated_images into DIR without C2PA/XMP, and tell the model
 where the files are. Codex's originals are deleted when the interface closes.
-The default model is in $CODEX_HOME/cast-me.config.toml, which /model changes.
 """
 
 import argparse
@@ -42,10 +41,10 @@ SESSION_ID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 # When Codex calls hook(). Stop does not cover an interrupted turn.
 HOOKS = ("SessionStart", "UserPromptSubmit", "Interrupt", "Stop")
 # Repeated on every launch because these settings are not stored with the session.
-# use_memories=false is in cast-me.config.toml: passed by -c, Codex shows a warning every time.
 CONFIG = [
     "-c", "skills.include_instructions=false",  # keep installed skills out of the run
     "-c", "project_doc_max_bytes=0",  # keep project AGENTS.md files out of the run
+    "--disable", "memories",  # keep saved memories out of the run; it does not replace the next line
     "-c", "memories.generate_memories=false",  # photos must not leak into long-term memory
     "-c", 'sandbox_mode="read-only"',
     "-c", 'history.persistence="none"',  # --forget cannot clean Codex's global prompt history
@@ -74,9 +73,6 @@ def toml(text):
 
 def launch(out, *codex_args):
     """Open Codex on the session folder and return its exit code once it closes."""
-    profile = CODEX_HOME / "cast-me.config.toml"
-    if not profile.exists():
-        shutil.copy(Path(__file__).with_name(profile.name), profile)
     # the same for every session: Codex asks for approval again when the command changes
     command = toml(f"{shlex.quote(str(Path(__file__).resolve()))} --hook")
     settings = [
@@ -86,7 +82,7 @@ def launch(out, *codex_args):
         *(f'hooks.{event}=[{{hooks=[{{type="command",command={command}}}]}}]' for event in HOOKS),
     ]
     proc = subprocess.Popen(
-        ["codex", "--no-daemon", "--profile", "cast-me", "-C", str(out), "-a", "never", *CONFIG,
+        ["codex", "--no-daemon", "-C", str(out), "-a", "never", *CONFIG,
          *(arg for setting in settings for arg in ("-c", setting)), *codex_args],
         env={**os.environ, "CAST_ME_OUT": str(out)})
     # Ctrl-C is Codex's; one press too many while it closes must not skip the cleanup

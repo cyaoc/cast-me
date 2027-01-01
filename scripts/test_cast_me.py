@@ -173,7 +173,6 @@ class CastMe(unittest.TestCase):
         for call in self.calls():
             self.assertNotIn("exec", call)
             self.assertIn("--no-daemon", call)
-            self.assertEqual(call[call.index("--profile") + 1], "cast-me")
             self.assertEqual(call[call.index("-a") + 1], "never")
             self.assertIn('history.persistence="none"', call)
             self.assertIn(f'projects={{"{call[call.index("-C") + 1]}"={{trust_level="trusted"}}}}', call)
@@ -187,17 +186,15 @@ class CastMe(unittest.TestCase):
             for setting in ("skills.include_instructions=false", "project_doc_max_bytes=0",
                             "memories.generate_memories=false", 'sandbox_mode="read-only"'):
                 self.assertIn(setting, call)
-        self.assertIn("use_memories = false", (self.home / "cast-me.config.toml").read_text())
+            self.assertEqual(call[call.index("--disable") + 1], "memories")
 
-    def test_the_default_model_is_set_once_and_then_belongs_to_codexs_model_menu(self):
+    def test_the_model_is_left_to_codex(self):
         self.cast_me(self.photo, "头像")
-        profile = self.home / "cast-me.config.toml"
-        self.assertEqual(profile.read_text(), (SCRIPTS / "cast-me.config.toml").read_text())
-        profile.write_text('model = "picked-with-slash-model"\n')
         self.cast_me()
-        self.assertEqual(profile.read_text(), 'model = "picked-with-slash-model"\n')
+        self.assertEqual(len(self.calls()), 2)
         for call in self.calls():
-            self.assertFalse([arg for arg in call if arg.startswith("model") or arg in ("-m", "--model")])
+            self.assertFalse([arg for arg in call if arg.startswith("model") or arg in ("-m", "--model", "--profile")])
+        self.assertEqual([path.name for path in self.home.iterdir()], ["sessions"])  # the script adds nothing
 
     def test_hook_commands_never_change_so_codex_asks_about_them_only_once(self):
         self.cast_me(self.photo, "头像")

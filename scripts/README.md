@@ -15,7 +15,7 @@
 scripts/cast_me.py photo.jpg "做一张社交头像"
 ```
 
-第一次运行时，Codex 会弹出一次 `Hooks need review`，选 `2. Trust all and continue`。这四个 hook 都是本脚本自己，用来记住会话、保存图片、告诉模型图片在哪。不批准的话，图不会存进会话目录，会话也没法用脚本继续或清理。仓库换了位置会再问一次。
+第一次运行时，Codex 会弹出一次 `Hooks need review`，选 `2. Trust all and continue`。这四个 hook 都是本脚本自己，用来记住会话、保存图片、告诉模型图片在哪。不批准的话，图不会存进会话目录，会话也没法用脚本继续或清理。仓库换了位置会再问一次。批准记录由 Codex 存在 `~/.codex/config.toml` 里。
 
 Codex 会按 skill 的流程一次问一个问题，在输入框里回答即可，比如 `A` 或 `A＋采用推荐默认值`。界面就是 Codex 自己的，常用操作：
 
@@ -59,11 +59,9 @@ scripts/cast_me.py --out output/20261114-140847
 
 ## 模型
 
-默认模型和推理强度放在 `~/.codex/cast-me.config.toml`，只对本脚本打开的会话有效，不影响平时用的 Codex。第一次运行时，脚本把 [`cast-me.config.toml`](cast-me.config.toml) 复制过去作为初始值，之后不再改动。
+脚本不指定模型，新会话用你平时 Codex 的默认模型和推理强度。出图由 Codex 内置的图像工具完成，不受这个设置影响。
 
-更换用界面里的 `/model`，可选的模型由 Codex 提供：选好后按 Enter 会存成新的默认值，按 `s` 只在这次打开期间有效。出图由 Codex 内置的图像工具完成，不受这个设置影响。
-
-想恢复初始值，删掉 `~/.codex/cast-me.config.toml` 再运行即可。hook 的批准记录也在这个文件里，所以会再问一次。
+更换用界面里的 `/model`，先选模型，再选强度，可选项由 Codex 提供。选强度时按 `s` 不改默认值，下次继续这个对话仍用选好的；按 Enter 会存成默认值，平时用的 Codex 也跟着变。
 
 ## 会话目录
 
@@ -103,7 +101,7 @@ Codex 会在 `~/.codex/sessions/` 里保存每个会话的记录，其中有你�
 ## 工作原理
 
 - **加载 skill**：会话开始时，脚本把 `skills/cast-me/SKILL.md` 作为开发者指令传给 Codex，并告诉它 `references/` 的位置。`references/` 的修改立即生效。`SKILL.md` 的修改对新会话生效；旧会话继续用开始时的那份，直到对话太长、被 Codex 自动压缩，才换成最近一次打开时的版本。
-- **隔离**：每次打开都会带上以下 Codex 设置：关闭已安装 skill 列表，不读项目里的 `AGENTS.md`，不把会话写进长期记忆，沙盒只读。“不读取已有记忆”这一项放在 `cast-me.config.toml` 里，因为从命令行传，Codex 每次都会在右下角提示警告。全局的 `~/.codex/AGENTS.md` 仍会加载，Codex 没有提供关闭它的开关。
+- **隔离**：每次打开都会带上以下 Codex 设置：关闭已安装 skill 列表，不读项目里的 `AGENTS.md`，关闭记忆，沙盒只读。全局的 `~/.codex/AGENTS.md` 仍会加载，Codex 没有提供关闭它的开关。
 - **hook**：界面开着时，Codex 会在四个时刻运行 `cast_me.py --hook`：会话开始时记下会话 id；发出消息时告诉模型文件在哪；一轮结束或被打断时保存图片。
 - **图片**：Codex 固定把生成的图存到 `~/.codex/generated_images/<会话 id>/`，这个位置无法配置。脚本把新的 PNG 复制到会话目录，并用 `strip_png_c2pa.py` 处理。Codex 那边的原图留到界面关闭才删，因为界面里的链接指向它。所以不想要的图，等退出后再从会话目录里删，不然会被重新复制过来。
 
