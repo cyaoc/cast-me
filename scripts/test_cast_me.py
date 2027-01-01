@@ -29,11 +29,11 @@ from pathlib import Path
 
 args, lab = sys.argv[1:], Path(os.environ["LAB"])
 images = Path(os.environ["CODEX_HOME"]) / "generated_images"
-sessions = lab / "sessions"  # one file per saved session, holding the id it was forked from
+sessions = Path(os.environ["CODEX_HOME"]) / "sessions"  # one file each, holding the id it was forked from
 with (lab / "calls.jsonl").open("a") as calls:
     calls.write(json.dumps(args) + "\n")
 if args[0] == "delete":
-    saved = sessions / args[-1]
+    saved = sessions / f"rollout-{args[-1]}.jsonl"
     if not saved.exists() or args[-1] in [other.read_text() for other in sessions.iterdir()]:
         sys.exit("Error: failed to delete session")
     saved.unlink()
@@ -48,13 +48,15 @@ for name, *detail in json.loads((lab / "plan.json").read_text()):
         sys.exit(detail[0])
     elif name == "image":
         (images / detail[0]).mkdir(parents=True, exist_ok=True)
-        (images / detail[0] / detail[1]).write_bytes((lab / "generated.png").read_bytes())
+        (images / detail[0] / detail[1]).write_bytes((lab / "generated.png").read_bytes()[:(detail + [None])[2]])
+    elif name == "/delete":
+        (sessions / f"rollout-{detail[0]}.jsonl").unlink()
     else:
         event = {"hook_event_name": name, "session_id": detail[0], "cwd": str(out)}
         if name == "SessionStart":
             event["source"] = detail[1]
-            if detail[1] != "resume":
-                (sessions / detail[0]).write_text("".join(detail[2:]))
+            if detail[1] not in ("resume", "compact"):
+                (sessions / f"rollout-{detail[0]}.jsonl").write_text("".join(detail[2:]))
         if name in hooks:
             ran = subprocess.run(json.loads(hooks[name]), shell=True, input=json.dumps(event),
                                  capture_output=True, text=True)
@@ -101,7 +103,7 @@ class CastMe(unittest.TestCase):
         (self.lab / "generated.png").write_bytes(GENERATED_PNG)
         self.photo = self.lab / "Me.JPG"
         self.photo.write_bytes(b"a photo")
-        (self.lab / "sessions").mkdir()
+        (self.home / "sessions").mkdir()
         self.plan(*turn(FIRST, "startup"))
 
     def plan(self, *steps):
@@ -111,8 +113,10 @@ class CastMe(unittest.TestCase):
     def cast_me(self, *args):
         env = {"PATH": f"{self.lab / 'bin'}:{os.environ['PATH']}", "HOME": str(self.lab),
                "CODEX_HOME": str(self.home), "LAB": str(self.lab), "PYTHONDONTWRITEBYTECODE": "1"}
-        return subprocess.run([sys.executable, str(self.repo / "scripts" / "cast_me.py"), *map(str, args)],
+        done = subprocess.run([sys.executable, str(self.repo / "scripts" / "cast_me.py"), *map(str, args)],
                               stdin=subprocess.DEVNULL, env=env, cwd=self.lab, capture_output=True, text=True)
+        self.assertEqual([step["error"] for step in self.log("played.jsonl") if step["error"]], [])
+        return done
 
     def log(self, name):
         log = self.lab / name
@@ -121,8 +125,13 @@ class CastMe(unittest.TestCase):
     def calls(self):
         return self.log("calls.jsonl")
 
+    def codex_session(self, thread_id, forked_from=""):
+        saved = self.home / "sessions" / f"rollout-{thread_id}.jsonl"
+        saved.write_text(forked_from)
+        return saved
+
     def saved_sessions(self):
-        return sorted(path.name for path in (self.lab / "sessions").iterdir())
+        return sorted(path.stem[len("rollout-"):] for path in (self.home / "sessions").iterdir())
 
     def played(self, event):
         return [step for step in self.log("played.jsonl") if step["event"] == event]
@@ -137,7 +146,7 @@ class CastMe(unittest.TestCase):
         record.write_text("".join(f"{thread_id}\n" for thread_id in ids))
         for thread_id in ids:
             if "/" not in thread_id:
-                (self.lab / "sessions" / thread_id).touch()
+                self.codex_session(thread_id)
         used = record.stat().st_mtime - age
         os.utime(record, (used, used))
         return out
@@ -183,7 +192,7 @@ class CastMe(unittest.TestCase):
     def test_the_default_model_is_set_once_and_then_belongs_to_codexs_model_menu(self):
         self.cast_me(self.photo, "头像")
         profile = self.home / "cast-me.config.toml"
-        self.assertIn('model = "gpt-6.1-sol"\nmodel_reasoning_effort = "high"\n', profile.read_text())
+        self.assertEqual(profile.read_text(), (SCRIPTS / "cast-me.config.toml").read_text())
         profile.write_text('model = "picked-with-slash-model"\n')
         self.cast_me()
         self.assertEqual(profile.read_text(), 'model = "picked-with-slash-model"\n')
@@ -253,15 +262,24 @@ class CastMe(unittest.TestCase):
             note = message["answer"]["hookSpecificOutput"]
             self.assertEqual(note["hookEventName"], "UserPromptSubmit")
             self.assertIn(f"{out}/", note["additionalContext"])
+            self.assertIn(str(self.repo / "skills" / "cast-me"), note["additionalContext"])
 
     def test_an_image_that_cannot_be_scrubbed_is_still_saved(self):
         (self.lab / "generated.png").write_bytes(b"not really a png")
         self.plan(*turn(FIRST, "startup", ["exec-1.png"]))
-        self.cast_me(self.photo, "头像")
+        done = self.cast_me(self.photo, "头像")
         [out] = self.output.iterdir()
         self.assertEqual((out / "exec-1.png").read_bytes(), b"not really a png")
-        [stop] = self.played("Stop")
-        self.assertIn("C2PA removal failed", stop["answer"]["systemMessage"])
+        self.assertIn("C2PA removal failed", done.stderr)
+
+    def test_an_image_still_being_written_is_not_saved_half(self):
+        # a message sent while Codex works runs the hook in the middle of the turn
+        self.plan(["SessionStart", FIRST, "startup"], ["UserPromptSubmit", FIRST], ["image", FIRST, "exec-1.png", 40],
+                  ["UserPromptSubmit", FIRST], ["image", FIRST, "exec-1.png"], ["Stop", FIRST])
+        self.cast_me(self.photo, "头像")
+        [out] = self.output.iterdir()
+        self.assertEqual((out / "exec-1.png").read_bytes(), CLEAN_PNG)
+        self.assertEqual([path.name for path in out.glob(".exec*")], [])
 
     def test_without_arguments_the_most_recently_used_session_continues(self):
         self.session("older", FIRST, age=60)
@@ -307,11 +325,13 @@ class CastMe(unittest.TestCase):
                 self.assertEqual(self.calls()[-1][-2:], ["resume", last])
 
     def test_an_unrelated_session_opened_inside_the_interface_is_left_alone(self):
-        (self.lab / "sessions" / UNRELATED).touch()
-        self.plan(*turn(FIRST, "startup"), *turn(UNRELATED, "resume", ["exec-unrelated.png"]))
+        self.codex_session(UNRELATED)
+        # after Codex compacts a long session, it reports one more start
+        self.plan(*turn(FIRST, "startup"), *turn(UNRELATED, "resume", ["exec-unrelated.png"]),
+                  ["SessionStart", UNRELATED, "compact"], *turn(UNRELATED))
         self.cast_me(self.photo, "头像")
         [out] = self.output.iterdir()
-        self.assertEqual(self.played("UserPromptSubmit")[1]["answer"], {})
+        self.assertEqual([step["answer"] for step in self.played("UserPromptSubmit")[1:]], [{}, {}])
         self.assertFalse((out / "exec-unrelated.png").exists())
         self.assertTrue((self.home / "generated_images" / UNRELATED / "exec-unrelated.png").exists())
         self.cast_me("--forget")
@@ -319,14 +339,25 @@ class CastMe(unittest.TestCase):
 
     def test_forget_can_be_repeated_after_codex_refused_one_conversation(self):
         out = self.session("a", FIRST, SECOND)
-        fork = self.lab / "sessions" / "a-fork-elsewhere"
-        fork.write_text(FIRST)
+        fork = self.codex_session("a-fork-elsewhere", forked_from=FIRST)
         self.assertEqual(self.cast_me("--forget").returncode, 1)
         self.assertTrue((out / "input-1.jpg").exists())
         fork.unlink()
         done = self.cast_me("--forget")
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertEqual(self.saved_sessions(), [])
+
+    def test_a_conversation_deleted_inside_the_interface_does_not_block_the_others(self):
+        self.plan(*turn(FIRST, "startup"), *turn(SECOND, "startup"), ["/delete", SECOND])
+        self.cast_me(self.photo, "头像")
+        [out] = self.output.iterdir()
+        self.plan(*turn(FIRST, "resume"))
+        self.cast_me()
+        self.assertEqual(self.calls()[1][-2:], ["resume", FIRST])
+        done = self.cast_me("--forget")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(self.saved_sessions(), [])
+        self.assertEqual(list(out.iterdir()), [])
 
     def test_forget_deletes_codex_records_and_photo_copies_but_keeps_results(self):
         out = self.session("20270101-120000", FIRST)
@@ -353,7 +384,7 @@ class CastMe(unittest.TestCase):
 
     def test_forget_all_cleans_every_session_and_reports_the_one_that_failed(self):
         kept, cleaned = self.session("a", FIRST), self.session("b", SECOND)
-        (self.lab / "sessions" / "a-fork-elsewhere").write_text(FIRST)  # Codex keeps a session that has forks
+        self.codex_session("a-fork-elsewhere", forked_from=FIRST)  # Codex keeps a session that has forks
         done = self.cast_me("--forget", "--all")
         self.assertEqual(done.returncode, 1)
         self.assertIn(str(kept), done.stderr)

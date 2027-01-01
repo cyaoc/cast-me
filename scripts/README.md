@@ -25,7 +25,7 @@ Codex 会按 skill 的流程一次问一个问题，在输入框里回答即可�
 | 撤回一条消息，改完重发 | 停下后按 Esc、Esc、Enter，那条消息会回到输入框 |
 | 工作中插话 | 打字后按 Enter 立刻插进去；按 Tab 则排队到这一轮结束再发，Alt+↑ 取回来改 |
 | 换模型和推理强度 | `/model` |
-| 离开 | `/quit`，或连按两次 Ctrl+C |
+| 离开 | `/quit`，或空闲时按 Ctrl+C（工作中按是打断） |
 
 中途想补照片，把照片文件拖进输入框即可。补的照片不会复制进会话目录，所以别移动原文件。
 
@@ -55,9 +55,11 @@ scripts/cast_me.py --out output/20261114-140847
 
 新会话也可以加 `--out DIR`，把会话放在指定目录。
 
+在界面里用 `/new`、`/fork`、`/btw` 等开过几个对话时，下次继续的是你最后发过消息的那个。想回到别的，在界面里用 `/resume` 选。
+
 ## 模型
 
-默认模型和推理强度放在 `~/.codex/cast-me.config.toml`，只对本脚本打开的会话有效，不影响平时用的 Codex。第一次运行时，脚本用 [`cast-me.config.toml`](cast-me.config.toml) 创建它，初始值是 `gpt-6.1-sol` 和 `high`，之后不再改动。
+默认模型和推理强度放在 `~/.codex/cast-me.config.toml`，只对本脚本打开的会话有效，不影响平时用的 Codex。第一次运行时，脚本把 [`cast-me.config.toml`](cast-me.config.toml) 复制过去作为初始值，之后不再改动。
 
 更换用界面里的 `/model`，可选的模型由 Codex 提供：选好后按 Enter 会存成新的默认值，按 `s` 只在这次打开期间有效。出图由 Codex 内置的图像工具完成，不受这个设置影响。
 
@@ -74,7 +76,7 @@ output/20261114-140847/
 └── exec-….png         生成的图，已去掉 C2PA 和 XMP
 ```
 
-会话开始后，原始照片可以随意移动或删除，因为 Codex 用的是目录里的副本。整个仓库也可以搬位置，因为每次发消息都会告诉 Codex 会话目录现在在哪。
+会话开始后，原始照片可以随意移动或删除，因为 Codex 用的是目录里的副本。整个仓库也可以搬位置，因为每次发消息都会告诉 Codex 会话目录和 skill 现在在哪。
 
 `output/` 已加入 `.gitignore`。里面是个人照片，不能提交。
 
@@ -87,6 +89,8 @@ Codex 会在 `~/.codex/sessions/` 里保存每个会话的记录，其中有你�
 - 通过 `codex delete` 删除 Codex 为这个会话保存的全部数据，包括会话记录和 Codex 数据库里的相关内容。在界面里用 `/new`、`/clear`、`/fork` 开出来的对话也一起删；
 - 删除目录里的照片副本 `input-N`；
 - 删除 `.cast-me-session`。之后这个会话就无法继续了。
+
+在界面里用 `/delete` 只会删掉 Codex 的记录，目录里的照片副本还在，仍要用 `--forget` 清理。
 
 生成的图会保留。其他会话不受影响。注意：不带会话名再运行一次 `--forget`，会清理下一个最近用过的会话。
 
@@ -107,7 +111,7 @@ Codex 会在 `~/.codex/sessions/` 里保存每个会话的记录，其中有你�
 
 - 会话不能跨电脑。对话记录在本机的 `~/.codex` 里，把 `output/` 拷到别的电脑，图还在，但会话接不上。
 - 退出时 Codex 会提示用 `codex resume` 继续，不要用它，用 `scripts/cast_me.py`。直接 `codex resume` 打开的会话不会把图存进会话目录。
-- 在界面里 `/fork` 之后，如果一句话没发就离开，会留下一个脚本不知道的空分叉，`--forget` 会因此报 `failed to delete session`，会话原样保留。用下面的命令找到空分叉，文件名末尾那串就是它的 id，用 `codex delete <id>` 删掉后再 `--forget`：
+- 在界面里用 `/fork`、`/side` 或 `/btw` 之后，如果一句话没发就离开，会留下一个脚本不知道的空分叉，`--forget` 会因此报 `failed to delete session`，会话原样保留。用下面的命令找到空分叉，文件名末尾那串就是它的 id，用 `codex delete <id>` 删掉后再 `--forget`：
 
   ```bash
   grep -rl "\"forked_from_id\":\"$(head -1 output/20261114-140847/.cast-me-session)" ~/.codex/sessions

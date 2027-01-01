@@ -53,7 +53,8 @@ CONFIG = [
 MOVED_NOTE = (
     "[host] This session's files are in {out}/ with unchanged filenames: the input photos "
     "(input-N) and every image from earlier turns. Reference them there, not at older paths "
-    "or under $CODEX_HOME/generated_images. An image made in this turn is copied there when it ends."
+    "or under $CODEX_HOME/generated_images. An image made in this turn is copied there when it ends. "
+    "The cast-me skill's root is {skill}."
 )
 
 
@@ -71,22 +72,22 @@ def toml(text):
     return json.dumps(text, ensure_ascii=False)  # valid as a TOML basic string
 
 
-def launch(out, *target):
+def launch(out, *codex_args):
     """Open Codex on the session folder and return its exit code once it closes."""
     profile = CODEX_HOME / "cast-me.config.toml"
     if not profile.exists():
         shutil.copy(Path(__file__).with_name(profile.name), profile)
     # the same for every session: Codex asks for approval again when the command changes
-    hook = toml(f"{shlex.quote(str(Path(__file__).resolve()))} --hook")
+    command = toml(f"{shlex.quote(str(Path(__file__).resolve()))} --hook")
     settings = [
         "developer_instructions=" + toml(instructions()),
         # skips the "trust this folder?" screen
         f'projects={{{toml(str(out.resolve()))}={{trust_level="trusted"}}}}',
-        *(f'hooks.{event}=[{{hooks=[{{type="command",command={hook}}}]}}]' for event in HOOKS),
+        *(f'hooks.{event}=[{{hooks=[{{type="command",command={command}}}]}}]' for event in HOOKS),
     ]
     proc = subprocess.Popen(
         ["codex", "--no-daemon", "--profile", "cast-me", "-C", str(out), "-a", "never", *CONFIG,
-         *(arg for setting in settings for arg in ("-c", setting)), *target],
+         *(arg for setting in settings for arg in ("-c", setting)), *codex_args],
         env={**os.environ, "CAST_ME_OUT": str(out)})
     # Ctrl-C is Codex's; one press too many while it closes must not skip the cleanup
     signal.signal(signal.SIGINT, signal.SIG_IGN)
@@ -99,7 +100,7 @@ def hook():
     kind = event["hook_event_name"]
     out = Path(os.environ["CAST_ME_OUT"])
     ids, current = session_ids(out), event["session_id"]
-    if current not in ids and (kind != "SessionStart" or event["source"] == "resume"):
+    if current not in ids and event.get("source") not in ("startup", "clear", "fork"):
         return  # /resume inside Codex can open any session, and --forget must never reach that one
     if kind in ("SessionStart", "UserPromptSubmit") and ids[-1:] != [current]:
         with (out / SESSION_FILE).open("a") as record:
@@ -107,19 +108,20 @@ def hook():
     answer = {}
     saved = collect(out)
     if saved:
-        answer["systemMessage"] = "\n".join(saved)
+        answer["systemMessage"] = "\n".join(f"saved {path}" for path in saved)
     if kind == "UserPromptSubmit":
-        answer["hookSpecificOutput"] = {"hookEventName": kind, "additionalContext": MOVED_NOTE.format(out=out)}
+        answer["hookSpecificOutput"] = {
+            "hookEventName": kind, "additionalContext": MOVED_NOTE.format(out=out, skill=SKILL_DIR)}
     if answer:
         print(json.dumps(answer))
 
 
 def collect(out, closed=False):
-    """Copy new images into `out` without C2PA/XMP and return a line about each.
+    """Copy new images into `out` without C2PA/XMP and return the copies.
 
-    Codex's originals stay while its interface is open, because it links to them.
+    Codex's originals stay until its interface has `closed`, because it links to them.
     """
-    lines = []
+    saved = []
     for thread_id in session_ids(out):
         folder = CODEX_HOME / "generated_images" / thread_id
         for src in sorted(folder.glob("*.png")):
@@ -130,9 +132,13 @@ def collect(out, closed=False):
                 shutil.copy2(src, part)
                 try:
                     strip_png_c2pa(part)
-                    lines.append(f"saved {dst}")
-                except (OSError, PngError) as error:  # keep the image; only the scrub failed
-                    lines.append(f"saved {dst} but C2PA removal failed: {error}")
+                    saved.append(dst)
+                except (OSError, PngError) as error:
+                    if not closed:  # Codex may still be writing it: leave it for the next hook
+                        part.unlink()
+                        continue
+                    # keep the image; only the scrub failed
+                    print(f"saved {dst} but C2PA removal failed: {error}", file=sys.stderr)
                 part.replace(dst)
             if closed:
                 src.unlink()
@@ -141,11 +147,11 @@ def collect(out, closed=False):
                 folder.rmdir()
             except OSError:
                 pass
-    return lines
+    return saved
 
 
 def session_ids(out):
-    """The session's Codex conversations, the one to continue last. /new, /clear and /fork add more."""
+    """The folder's Codex session ids, the one to continue last. /new, /clear and /fork add more."""
     record = out / SESSION_FILE
     if not record.is_file():
         return []
@@ -153,25 +159,26 @@ def session_ids(out):
     # an id becomes part of a deleted path
     if not ids or not all(SESSION_ID.fullmatch(thread_id) for thread_id in ids):
         sys.exit(f"{record} does not hold session ids")
-    return list(dict.fromkeys(reversed(ids)))[::-1]  # switching back adds the id again: the last one counts
+    return list(dict.fromkeys(reversed(ids)))[::-1]  # switching back repeats an id: its last place counts
+
+
+def kept(thread_id):
+    """Whether Codex still has this session: /delete inside the interface removes it for good."""
+    # shortcut: looks for Codex's session file by name, switch to a Codex command once one can tell
+    return any(CODEX_HOME.glob(f"*sessions/**/*{thread_id}*"))
 
 
 def forget(out):
     """Delete the session's Codex records and input photo copies; keep generated images."""
-    for line in collect(out, closed=True):  # a window closed mid-turn leaves images with Codex only
-        print(line)
-    ids = session_ids(out)
+    collect(out, closed=True)  # a window closed mid-turn leaves images with Codex only
     # newest first (ids sort by creation time): Codex refuses to delete a session that has forks
-    for thread_id in sorted(ids, reverse=True):
+    for thread_id in sorted(session_ids(out), reverse=True):
         proc = subprocess.run(["codex", "delete", "--force", thread_id],
                               stdin=subprocess.DEVNULL, capture_output=True, text=True)
-        if proc.returncode:
+        if proc.returncode and kept(thread_id):  # it also fails when there is nothing left to delete
             print(f"{out}: codex delete failed, session kept:\n{proc.stderr[-2000:]}", file=sys.stderr)
             return False
         shutil.rmtree(CODEX_HOME / "generated_images" / thread_id, ignore_errors=True)
-        ids.remove(thread_id)
-        # deleting one twice fails, so another try must not meet this id again
-        (out / SESSION_FILE).write_text("".join(f"{left}\n" for left in ids))
     for photo in out.glob("input-[0-9]*"):
         photo.unlink()
     (out / SESSION_FILE).unlink()
@@ -234,7 +241,8 @@ def main():
                          "or --forget it first")
         record.touch()
         print(f"continuing session in {out}", file=sys.stderr)
-        code = launch(out, "resume", ids[-1])
+        last = next((thread_id for thread_id in reversed(ids) if kept(thread_id)), ids[-1])
+        code = launch(out, "resume", last)
     else:
         if len(args.inputs) < 2:
             parser.error("a new session needs IMAGE ... REQUEST")
@@ -253,8 +261,8 @@ def main():
         sys.exit(f"Codex closed without a recorded session; the photo copies are in {out}\n"
                  'If it asked to review hooks, pick "Trust all and continue": '
                  "the hooks record the session and save its images.")
-    for line in collect(out, closed=True):
-        print(line)
+    for path in collect(out, closed=True):
+        print(f"saved {path}")
     resume = sys.argv[0] if out.parent == DEFAULT_ROOT else f"{sys.argv[0]} --out {shlex.quote(str(out))}"
     print(f"\nsession paused, images in {out}\ncontinue with: {resume}\n"
           "(plain `codex resume` would not save images there)", file=sys.stderr)
