@@ -11,6 +11,7 @@ Add `--out DIR` to start or continue a session in a specific directory instead.
 
 Each session directory is self-contained: the input photos are copied in as input-N,
 results land beside them, and DIR/.cast-me-session holds the Codex session ids.
+DIR/.codex/config.toml makes new conversations there start at low reasoning effort.
 SKILL.md is read when a session starts; references/ is read live.
 
 Typing, interrupting, rewinding and the model are Codex's own. The script reaches into the open
@@ -49,6 +50,9 @@ CONFIG = [
     "-c", 'sandbox_mode="read-only"',
     "-c", 'history.persistence="none"',  # --forget cannot clean Codex's global prompt history
 ]
+# Written to each session folder: passed by -c, Codex shows a warning every time.
+EFFORT_FILE = ".codex/config.toml"
+EFFORT = 'model_reasoning_effort = "low"\n'
 MOVED_NOTE = (
     "[host] This session's files are in {out}/ with unchanged filenames: the input photos "
     "(input-N) and every image from earlier turns. Reference them there, not at older paths "
@@ -73,11 +77,15 @@ def toml(text):
 
 def launch(out, *codex_args):
     """Open Codex on the session folder and return its exit code once it closes."""
+    effort = out / EFFORT_FILE
+    if not effort.exists():
+        effort.parent.mkdir(exist_ok=True)
+        effort.write_text(EFFORT)
     # the same for every session: Codex asks for approval again when the command changes
     command = toml(f"{shlex.quote(str(Path(__file__).resolve()))} --hook")
     settings = [
         "developer_instructions=" + toml(instructions()),
-        # skips the "trust this folder?" screen
+        # skips the "trust this folder?" screen and lets Codex read EFFORT_FILE
         f'projects={{{toml(str(out.resolve()))}={{trust_level="trusted"}}}}',
         *(f'hooks.{event}=[{{hooks=[{{type="command",command={command}}}]}}]' for event in HOOKS),
     ]
@@ -177,6 +185,11 @@ def forget(out):
         shutil.rmtree(CODEX_HOME / "generated_images" / thread_id, ignore_errors=True)
     for photo in out.glob("input-[0-9]*"):
         photo.unlink()
+    effort = out / EFFORT_FILE
+    if effort.is_file() and effort.read_text() == EFFORT:  # --out may name a folder with its own settings
+        effort.unlink()
+        if not any(effort.parent.iterdir()):
+            effort.parent.rmdir()
     (out / SESSION_FILE).unlink()
     print(f"cleaned {out}: Codex records and input photos deleted, generated images kept")
     return True

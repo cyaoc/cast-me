@@ -188,13 +188,23 @@ class CastMe(unittest.TestCase):
                 self.assertIn(setting, call)
             self.assertEqual(call[call.index("--disable") + 1], "memories")
 
-    def test_the_model_is_left_to_codex(self):
+    def test_effort_defaults_to_low_and_the_users_codex_settings_stay_untouched(self):
         self.cast_me(self.photo, "头像")
+        [out] = self.output.iterdir()
+        self.assertEqual((out / ".codex" / "config.toml").read_text(), 'model_reasoning_effort = "low"\n')
         self.cast_me()
         self.assertEqual(len(self.calls()), 2)
         for call in self.calls():
             self.assertFalse([arg for arg in call if arg.startswith("model") or arg in ("-m", "--model", "--profile")])
         self.assertEqual([path.name for path in self.home.iterdir()], ["sessions"])  # the script adds nothing
+
+    def test_codex_settings_a_folder_already_has_are_left_alone(self):
+        out = self.lab / "mine"
+        (out / ".codex").mkdir(parents=True)
+        (out / ".codex" / "config.toml").write_text('model_reasoning_effort = "high"\n')
+        self.cast_me("--out", out, self.photo, "头像")
+        self.assertEqual(self.cast_me("--forget", out).returncode, 0)
+        self.assertEqual((out / ".codex" / "config.toml").read_text(), 'model_reasoning_effort = "high"\n')
 
     def test_hook_commands_never_change_so_codex_asks_about_them_only_once(self):
         self.cast_me(self.photo, "头像")

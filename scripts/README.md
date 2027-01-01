@@ -59,9 +59,11 @@ scripts/cast_me.py --out output/20261114-140847
 
 ## 模型
 
-脚本不指定模型，新会话用你平时 Codex 的默认模型和推理强度。出图由 Codex 内置的图像工具完成，不受这个设置影响。
+新对话用你平时 Codex 的默认模型，推理强度默认是 `low`。继续旧会话时，沿用它上次用的模型和强度。这些都不会改动你平时 Codex 的设置。出图由 Codex 内置的图像工具完成，不受影响。
 
-更换用界面里的 `/model`，先选模型，再选强度，可选项由 Codex 提供。选强度时按 `s` 不改默认值，下次继续这个对话仍用选好的；按 Enter 会存成默认值，平时用的 Codex 也跟着变。
+临时更换用界面里的 `/model`，先选模型，再选强度，可选项由 Codex 提供。选强度时按 `s`，只对当前对话有效。不要按 Enter，那会改掉你平时 Codex 的默认值。
+
+`low` 写在每个会话目录的 `.codex/config.toml` 里。想让以后的会话默认用别的强度，改 `cast_me.py` 里的 `EFFORT`。
 
 ## 会话目录
 
@@ -70,6 +72,7 @@ scripts/cast_me.py --out output/20261114-140847
 ```text
 output/20261114-140847/
 ├── .cast-me-session   Codex 会话 id，目录靠它找到自己的会话；在界面里用过 /new、/clear、/fork 时有多行
+├── .codex/            默认的推理强度，见上一节
 ├── input-1.jpg        传入照片的副本
 └── exec-….png         生成的图，已去掉 C2PA 和 XMP
 ```
@@ -86,7 +89,7 @@ Codex 会在 `~/.codex/sessions/` 里保存每个会话的记录，其中有你�
 
 - 通过 `codex delete` 删除 Codex 为这个会话保存的全部数据，包括会话记录和 Codex 数据库里的相关内容。在界面里用 `/new`、`/clear`、`/fork` 开出来的对话也一起删；
 - 删除目录里的照片副本 `input-N`；
-- 删除 `.cast-me-session`。之后这个会话就无法继续了。
+- 删除 `.codex/` 和 `.cast-me-session`。之后这个会话就无法继续了。
 
 在界面里用 `/delete` 只会删掉 Codex 的记录，目录里的照片副本还在，仍要用 `--forget` 清理。
 
