@@ -71,7 +71,7 @@ With Codex CLI installed, you can also run the skill straight from this repo wit
 scripts/cast_me.py photo.jpg "Make a social avatar"
 ```
 
-The script asks the skill's questions in the terminal, saves results to `output/` with C2PA metadata removed, and can resume or clean up sessions. See [scripts/README.md](scripts/README.md).
+The script opens Codex's own interface with the skill loaded, saves results to `output/` with C2PA metadata removed, and can resume or clean up sessions. See [scripts/README.md](scripts/README.md).
 
 ## How to Use
 
